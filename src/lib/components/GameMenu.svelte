@@ -1,17 +1,24 @@
 <script lang="ts">
-  import { send, getState, matches } from '$lib/game/state.svelte.ts';
+  import { send, getState } from '$lib/game/state.svelte.ts';
+  import { connectToServer, joinLobby } from '$lib/game/network';
   import { overlay, panel, button, title } from '$lib/styles/cva';
 
   let connecting = $state(false);
   let error = $state('');
 
-  function selectMode(mode: 'ai' | 'local' | 'online') {
+  async function selectMode(mode: 'ai' | 'local' | 'online') {
     if (mode === 'online') {
       connecting = true;
-      setTimeout(() => {
+      error = '';
+      try {
+        await connectToServer();
+        const { playerNumber, isHost } = await joinLobby();
+        send({ type: 'START', mode: 'online', playSide: playerNumber, isHost });
         connecting = false;
-        send({ type: 'START', mode: 'online' });
-      }, 500);
+      } catch (e) {
+        connecting = false;
+        error = 'WebSocket server not running. Start with: npm run dev:ws';
+      }
     } else {
       send({ type: 'START', mode });
     }

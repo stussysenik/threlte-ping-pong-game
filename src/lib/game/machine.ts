@@ -49,16 +49,19 @@ export type GameContext = {
 	goalTimer: number;
 	mode: 'ai' | 'local' | 'online';
 	lastScorer: number;
+	playSide: 1 | 2;
+	isHost: boolean;
 };
 
 export type GameEvents =
-	| { type: 'START'; mode: 'ai' | 'local' | 'online' }
-	| { type: 'PADDLE1_DOWN' }
-	| { type: 'PADDLE1_UP' }
-	| { type: 'PADDLE2_DOWN' }
-	| { type: 'PADDLE2_UP' }
+	| { type: 'START'; mode: 'ai' | 'local' | 'online'; playSide?: 1 | 2; isHost?: boolean }
 	| { type: 'TICK'; delta: number; paddle1Up: boolean; paddle1Down: boolean; paddle2Up: boolean; paddle2Down: boolean }
 	| { type: 'ONLINE_OPPONENT_PADDLE'; z: number }
+	| { type: 'ONLINE_BALL_SYNC'; ballX: number; ballZ: number; ballVX: number; ballVZ: number }
+	| { type: 'ONLINE_SCORE_SYNC'; score1: number; score2: number; lastScorer: number }
+	| { type: 'ONLINE_GOAL' }
+	| { type: 'ONLINE_GAMEOVER' }
+	| { type: 'ONLINE_COUNTDOWN'; countdown: number }
 	| { type: 'RESET' }
 	| { type: 'RESTART' };
 
@@ -72,6 +75,8 @@ const initialContext: GameContext = {
 	goalTimer: 0,
 	mode: 'ai',
 	lastScorer: 0,
+	playSide: 1,
+	isHost: false,
 };
 
 export const gameMachine = setup({
@@ -90,6 +95,8 @@ export const gameMachine = setup({
 					target: 'countdown',
 					actions: assign({
 						mode: ({ event }) => (event.type === 'START' ? event.mode : 'ai'),
+						playSide: ({ event }) => (event.type === 'START' && event.playSide ? event.playSide : 1),
+						isHost: ({ event }) => (event.type === 'START' && event.isHost ? event.isHost : false),
 						score1: 0,
 						score2: 0,
 						countdown: COUNTDOWN_SECONDS,
@@ -111,12 +118,20 @@ export const gameMachine = setup({
 						return { countdown: next };
 					}),
 				},
+				ONLINE_COUNTDOWN: {
+					actions: assign(({ event }) => ({
+						countdown: event.type === 'ONLINE_COUNTDOWN' ? event.countdown : 0,
+					})),
+				},
 			},
 			always: {
 				guard: ({ context }) => context.countdown <= 0,
 				target: 'playing',
 			},
-			entry: assign(({ context }) => ({ ...resetBall() })),
+			entry: assign(({ context }) => ({
+				...resetBall(),
+				countdown: COUNTDOWN_SECONDS,
+			})),
 		},
 		playing: {
 			on: {
@@ -132,9 +147,6 @@ export const gameMachine = setup({
 
 						let paddle2Z = context.paddle2Z;
 						if (context.mode === 'ai') {
-							const targetZ = Math.random() < 0.04
-								? context.ballZ
-								: paddle2Z;
 							const diff = context.ballZ - paddle2Z;
 							const aiSpeed = PADDLE_SPEED * 0.75;
 							if (Math.abs(diff) < 0.05) {
@@ -148,6 +160,13 @@ export const gameMachine = setup({
 							if (event.paddle2Up) move2 -= 1;
 							if (event.paddle2Down) move2 += 1;
 							paddle2Z = clampPaddle(paddle2Z + move2 * PADDLE_SPEED * dt);
+						}
+
+						if (context.mode === 'online' && !context.isHost) {
+							return {
+								paddle1Z,
+								paddle2Z,
+							};
 						}
 
 						let bx = context.ballX + context.ballVX * dt;
@@ -164,7 +183,6 @@ export const gameMachine = setup({
 							bvz = Math.abs(bvz);
 						}
 
-						// Left paddle collision
 						const paddle1Edge = -HALF_W + PADDLE_DEPTH;
 						const atP1 = bx - BALL_RADIUS <= paddle1Edge;
 						const towardP1 = bvx < 0;
@@ -183,7 +201,6 @@ export const gameMachine = setup({
 							bx = -HALF_W + PADDLE_DEPTH + BALL_RADIUS;
 						}
 
-						// Right paddle collision
 						const paddle2Edge = HALF_W - PADDLE_DEPTH;
 						const atP2 = bx + BALL_RADIUS >= paddle2Edge;
 						const towardP2 = bvx > 0;
@@ -238,6 +255,38 @@ export const gameMachine = setup({
 						return {};
 					}),
 				},
+				ONLINE_BALL_SYNC: {
+					actions: assign(({ event }) => {
+						if (event.type === 'ONLINE_BALL_SYNC') {
+							return {
+								ballX: event.ballX,
+								ballZ: event.ballZ,
+								ballVX: event.ballVX,
+								ballVZ: event.ballVZ,
+							};
+						}
+						return {};
+					}),
+				},
+				ONLINE_SCORE_SYNC: {
+					actions: assign(({ event }) => {
+						if (event.type === 'ONLINE_SCORE_SYNC') {
+							return {
+								score1: event.score1,
+								score2: event.score2,
+								lastScorer: event.lastScorer,
+							};
+						}
+						return {};
+					}),
+				},
+				ONLINE_GOAL: {
+					target: 'goal',
+					actions: assign({ goalTimer: GOAL_PAUSE_SECONDS }),
+				},
+				ONLINE_GAMEOVER: {
+					target: 'gameover',
+				},
 			},
 			always: [
 				{
@@ -259,6 +308,12 @@ export const gameMachine = setup({
 						if (next <= 0) return { goalTimer: 0 };
 						return { goalTimer: next };
 					}),
+				},
+				ONLINE_COUNTDOWN: {
+					actions: assign(({ event }) => ({
+						countdown: event.type === 'ONLINE_COUNTDOWN' ? event.countdown : COUNTDOWN_SECONDS,
+						goalTimer: 0,
+					})),
 				},
 			},
 			always: [

@@ -7,6 +7,11 @@ interface GameMessage {
   [key: string]: unknown;
 }
 
+interface GameLobby {
+  players: Map<string, WebSocket>;
+  nextPlayerNumber: number;
+}
+
 const PORT = parseInt(process.env.WS_PORT || '8080', 10);
 const server = createServer((_req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
@@ -15,7 +20,7 @@ const server = createServer((_req, res) => {
 
 const wss = new WebSocketServer({ noServer: true });
 const peers = new Map<WebSocket, string>();
-const lobbies = new Map<string, Set<string>>();
+const lobbies = new Map<string, GameLobby>();
 
 wss.on('connection', (ws: WebSocket, _req: IncomingMessage) => {
   const id = crypto.randomUUID();
@@ -36,7 +41,7 @@ wss.on('connection', (ws: WebSocket, _req: IncomingMessage) => {
     const pid = peers.get(ws);
     peers.delete(ws);
     if (pid) {
-      lobbies.forEach((members) => members.delete(pid));
+      lobbies.forEach((lobby) => lobby.players.delete(pid));
     }
   });
 });
@@ -50,21 +55,30 @@ function handleMessage(ws: WebSocket, msg: GameMessage) {
       const lobbyId = (msg.lobbyId as string) || 'default';
       let lobby = lobbies.get(lobbyId);
       if (!lobby) {
-        lobby = new Set();
+        lobby = { players: new Map(), nextPlayerNumber: 1 };
         lobbies.set(lobbyId, lobby);
       }
-      lobby.add(peerId);
-      ws.send(JSON.stringify({ type: 'lobby_joined', lobbyId, playerCount: lobby.size }));
+      const playerNumber = lobby.nextPlayerNumber++;
+      const isHost = playerNumber === 1;
+      lobby.players.set(peerId, ws);
+      ws.send(JSON.stringify({
+        type: 'lobby_joined',
+        lobbyId,
+        playerNumber,
+        isHost,
+        playerCount: lobby.players.size,
+      }));
       break;
     }
     case 'leave_lobby': {
       const lobbyId = (msg.lobbyId as string) || 'default';
-      lobbies.get(lobbyId)?.delete(peerId);
+      lobbies.get(lobbyId)?.players.delete(peerId);
       break;
     }
     case 'paddle_move':
     case 'ball_update':
-    case 'score': {
+    case 'score':
+    case 'game_phase': {
       broadcastToLobby(ws, msg, peerId);
       break;
     }
@@ -72,10 +86,10 @@ function handleMessage(ws: WebSocket, msg: GameMessage) {
 }
 
 function broadcastToLobby(sender: WebSocket, msg: GameMessage, senderId: string) {
-  for (const [, members] of lobbies) {
-    if (!members.has(senderId)) continue;
+  for (const [, lobby] of lobbies) {
+    if (!lobby.players.has(senderId)) continue;
     peers.forEach((pid, client) => {
-      if (pid !== senderId && members.has(pid) && client.readyState === WebSocket.OPEN) {
+      if (pid !== senderId && lobby.players.has(pid) && client.readyState === WebSocket.OPEN) {
         client.send(JSON.stringify({ peerId: senderId, ...msg }));
       }
     });
@@ -95,5 +109,5 @@ server.on('upgrade', (request, socket, head) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`\n  Threlte Pong WebSocket server running on ws://localhost:${PORT}\n`);
+  console.log(`Threlte Pong WebSocket server running on ws://localhost:${PORT}`);
 });

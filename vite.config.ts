@@ -12,6 +12,7 @@ interface PeerMessage {
 
 interface GameLobby {
   players: Map<string, WebSocket>;
+  nextPlayerNumber: number;
 }
 
 function websocketPlugin() {
@@ -37,11 +38,14 @@ function websocketPlugin() {
         });
 
         ws.on('close', () => {
+          const pid = peerIds.get(ws);
           peerIds.delete(ws);
-          lobbies.forEach((lobby, lobbyId) => {
-            lobby.players.delete(id);
-            if (lobby.players.size === 0) lobbies.delete(lobbyId);
-          });
+          if (pid) {
+            lobbies.forEach((lobby, lobbyId) => {
+              lobby.players.delete(id);
+              if (lobby.players.size === 0) lobbies.delete(lobbyId);
+            });
+          }
         });
       });
 
@@ -53,18 +57,27 @@ function websocketPlugin() {
             const lobbyId = (msg.lobbyId as string) || 'default';
             let lobby = lobbies.get(lobbyId);
             if (!lobby) {
-              lobby = { players: new Map() };
+              lobby = { players: new Map(), nextPlayerNumber: 1 };
               lobbies.set(lobbyId, lobby);
             }
+            const playerNumber = lobby.nextPlayerNumber++;
+            const isHost = playerNumber === 1;
             lobby.players.set(peerId, ws);
             ws.send(
-              JSON.stringify({ type: 'lobby_joined', lobbyId, playerCount: lobby.players.size })
+              JSON.stringify({
+                type: 'lobby_joined',
+                lobbyId,
+                playerNumber,
+                isHost,
+                playerCount: lobby.players.size,
+              })
             );
             break;
           }
           case 'paddle_move':
           case 'ball_update':
           case 'score':
+          case 'game_phase':
             broadcastToLobby(ws, msg, peerId);
             break;
         }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { T, useTask } from '@threlte/core';
   import { interactivity, useKeyboard } from '@threlte/extras';
-  import { send, getContext, getState, matches } from '$lib/game/state.svelte.ts';
+  import { send, getContext, getState, matches, isHost, playerNum } from '$lib/game/state.svelte.ts';
   import { sendMessage, onMessage } from '$lib/game/network';
   import { DEFAULT_CONFIG } from '$lib/game/engine';
   import type * as THREE from 'three';
@@ -24,6 +24,10 @@
   let paddle2Ref = $state<THREE.Mesh>();
 
   let lastSentZ = 0;
+  let lastSentBallX = 0;
+  let lastSentBallZ = 0;
+  let lastSentScore1 = -1;
+  let lastSentScore2 = -1;
 
   const unsubPaddle = onMessage('paddle_move', (msg) => {
     const z = msg.z as number;
@@ -32,12 +36,47 @@
     }
   });
 
+  const unsubBall = onMessage('ball_update', (msg) => {
+    const ballX = msg.ballX as number;
+    const ballZ = msg.ballZ as number;
+    const ballVX = msg.ballVX as number;
+    const ballVZ = msg.ballVZ as number;
+    if (ballX !== undefined && ballZ !== undefined) {
+      send({ type: 'ONLINE_BALL_SYNC', ballX, ballZ, ballVX, ballVZ });
+    }
+  });
+
+  const unsubScore = onMessage('score', (msg) => {
+    const score1 = msg.score1 as number;
+    const score2 = msg.score2 as number;
+    const lastScorer = msg.lastScorer as number;
+    if (score1 !== undefined && score2 !== undefined) {
+      send({ type: 'ONLINE_SCORE_SYNC', score1, score2, lastScorer });
+      send({ type: 'ONLINE_GOAL' });
+    }
+  });
+
+  const unsubPhase = onMessage('game_phase', (msg) => {
+    if (msg.phase === 'gameover') {
+      send({ type: 'ONLINE_GAMEOVER' });
+    }
+  });
+
   onDestroy(() => {
     unsubPaddle();
+    unsubBall();
+    unsubScore();
+    unsubPhase();
   });
+
+  let prevGoalTimer = 0;
 
   useTask((delta: number) => {
     if (matches('menu') || matches('gameover')) return;
+
+    const ctx = getContext();
+    const online = ctx.mode === 'online';
+    const host = isHost();
 
     const paddle1Up = upKey.pressed || upArrow.pressed;
     const paddle1Down = downKey.pressed || downArrow.pressed;
@@ -53,12 +92,42 @@
       paddle2Down,
     });
 
-    const ctx = getContext();
+    if (online) {
+      const myZ = playerNum() === 1 ? ctx.paddle1Z : ctx.paddle2Z;
+      if (Math.abs(myZ - lastSentZ) > 0.01) {
+        sendMessage('paddle_move', { z: myZ });
+        lastSentZ = myZ;
+      }
 
-    if (ctx.mode === 'online') {
-      if (Math.abs(ctx.paddle1Z - lastSentZ) > 0.01) {
-        sendMessage('paddle_move', { z: ctx.paddle1Z });
-        lastSentZ = ctx.paddle1Z;
+      if (host) {
+        if (
+          Math.abs(ctx.ballX - lastSentBallX) > 0.05 ||
+          Math.abs(ctx.ballZ - lastSentBallZ) > 0.05
+        ) {
+          sendMessage('ball_update', {
+            ballX: ctx.ballX,
+            ballZ: ctx.ballZ,
+            ballVX: ctx.ballVX,
+            ballVZ: ctx.ballVZ,
+          });
+          lastSentBallX = ctx.ballX;
+          lastSentBallZ = ctx.ballZ;
+        }
+
+        if (ctx.score1 !== lastSentScore1 || ctx.score2 !== lastSentScore2) {
+          sendMessage('score', {
+            score1: ctx.score1,
+            score2: ctx.score2,
+            lastScorer: ctx.lastScorer,
+          });
+          sendMessage('game_phase', { phase: 'goal' });
+          lastSentScore1 = ctx.score1;
+          lastSentScore2 = ctx.score2;
+        }
+
+        if (matches('gameover')) {
+          sendMessage('game_phase', { phase: 'gameover' });
+        }
       }
     }
 

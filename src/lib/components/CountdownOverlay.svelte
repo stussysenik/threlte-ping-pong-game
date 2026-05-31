@@ -8,9 +8,11 @@
 
 {#if visible}
   <div style="position:absolute; inset:0; display:flex; align-items:center; justify-content:center; z-index:80; pointer-events:none;">
-    <span key={cd} style="font-size:8rem; font-weight:900; color:white; text-shadow:0 0 40px rgba(255,255,255,0.5), 0 0 80px rgba(100,150,255,0.3); animation: pop-in 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);">
-      {cd}
-    </span>
+    {#key cd}
+      <span style="font-size:8rem; font-weight:900; color:white; text-shadow:0 0 40px rgba(255,255,255,0.5), 0 0 80px rgba(100,150,255,0.3); animation: pop-in 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);">
+        {cd}
+      </span>
+    {/key}
   </div>
   <style>
     @keyframes pop-in {

@@ -1,7 +1,6 @@
 <script lang="ts">
   import { send, getContext, matches, getState } from '$lib/game/state.svelte.ts';
   import { overlay, panel, button } from '$lib/styles/cva';
-  import { submitScore } from '$lib/stores/pocketbase.svelte';
 
   let ctx = $derived(getContext());
   let visible = $derived(matches('gameover'));
@@ -9,32 +8,15 @@
   let winnerText = $derived(
     ctx.score1 >= 7 ? 'Player 1 Wins!' :
     ctx.mode === 'ai' && ctx.score2 >= 7 ? 'AI Wins!' :
+    ctx.mode === 'online' && ctx.score2 >= 7 ? 'Guest Wins!' :
     'Player 2 Wins!'
   );
 
-  let saved = $state(false);
-
-  $effect(() => {
-    if (visible && !saved) {
-      saved = true;
-      submitScore({
-        player_name: 'Player 1',
-        score: ctx.score1,
-        opponent_name: ctx.mode === 'ai' ? 'AI' : 'Player 2',
-        opponent_score: ctx.score2,
-        mode: ctx.mode,
-        won: ctx.score1 >= 7,
-      }).catch(() => {});
-    }
-  });
-
   function playAgain() {
-    saved = false;
     send({ type: 'RESTART' });
   }
 
   function backToMenu() {
-    saved = false;
     send({ type: 'RESET' });
   }
 </script>
