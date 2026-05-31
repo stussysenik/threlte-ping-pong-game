@@ -1,0 +1,10 @@
+node_modules
+.svelte-kit
+build
+.env.local
+.DS_Store
+*.log
+pocketbase/pocketbase
+pocketbase/pb_data/
+.playwright-cli/
+.claude/
